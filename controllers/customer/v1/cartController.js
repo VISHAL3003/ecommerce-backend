@@ -42,7 +42,9 @@ const listCart = async (req, res) => {
             attributes: ["id", "name", "price", "image_url", "current_stock"],
           },
         ],
-      }
+        attributes:  ["id", "quantity"], // only return cart item id and quantity
+      },
+
     );
     if (!cart) {
       return res.success({ message: "Cart is empty", data: [] });
@@ -56,28 +58,64 @@ const listCart = async (req, res) => {
 
 const updateCart = async (req, res) => {
   try {
-    const { id, quantity } = req.body;
-    if (!id || !quantity) {
+    const { id, quantity, action } = req.body;
+    if (!id || !quantity || !action) {
       return res.validationError({
-        message: "Cart Id and Quantity are required",
+        message: "Cart Id, Quantity and Action are required",
       });
     }
-    const existingCartItem = await dbService.findOne(model.cart, { id });
+
+    if (!["increment", "decrement"].includes(action)) {
+      return res.validationError({
+        message: "Action must be increment or decrement",
+      });
+    }
+
+    const quantityValue = Number(quantity);
+    if (!Number.isInteger(quantityValue) || quantityValue <= 0) {
+      return res.validationError({
+        message: "Quantity must be a positive number",
+      });
+    }
+
+    const query = { id, user_id: req.user.id };
+    const existingCartItem = await dbService.findOne(model.cart, query);
     if (!existingCartItem) {
       return res.validationError({ message: "Cart item not found" });
     }
-    const updatedCartItem = await dbService.increment(
-      model.cart,
-      { id },
-      "quantity",
-      quantity
-    );
+
+    if (
+      action === "decrement" &&
+      existingCartItem.quantity - quantityValue < 1
+    ) {
+      return res.validationError({
+        message: "Quantity cannot be less than 1",
+      });
+    }
+
+    const updatedCartItem =
+      action === "increment"
+        ? await dbService.increment(
+            model.cart,
+            query,
+            "quantity",
+            quantityValue,
+          )
+        : await dbService.decriment(
+            model.cart,
+            query,
+            "quantity",
+            quantityValue,
+          );
+
     if (!updatedCartItem) {
       return res.internalServerError({ message: "Failed to update cart item" });
     }
+
+    const cartItem = await dbService.findOne(model.cart, query);
     return res.success({
       message: "Cart item updated successfully",
-      data: updatedCartItem,
+      data: cartItem,
     });
   } catch (error) {
     console.error("Error in updateCart:", error);
